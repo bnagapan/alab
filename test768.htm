@@ -295,7 +295,7 @@
   // ============================================================================
   // APPLICATION CONFIGURATION & CONSTANTS
   // ============================================================================
-  const appVersion = "7.6.8.2";
+  const appVersion = "7.6.9.1";
   const DEBUG_MODE = false;
 
   // Configuration object for centralized management
@@ -440,6 +440,7 @@
   let isShowingFavorites = false;
   let stationLoadStartTime = 0; // Track when station load begins
   let lastStationLoadTime = 0; // Store last station load time in seconds
+  let ErrorNumberLocal = 0; // Global error code variable
 const rawStations = [
   { id: 100, url: "aHR0cHM6Ly9yb2dlcnMtaGxzLmxlYW5zdHJlYW0uY28vcm9nZXJzL2hhbDk1Ny5zdHJlYW0vcGxheWxpc3QubTN1OA==", name: ". C|i|t|y N|e|w|s", category: "english", delayLoadStation: false },
   { id: 101, url: "aHR0cHM6Ly9jYmNyYWRpb2xpdmUuYWthbWFpemVkLm5ldC9obHMvbGl2ZS8yMDQwOTg3L0VTX1IxQUhGL21hc3Rlci5tM3U4", name: ". C|B|C R|a|d|i|o", category: "english", delayLoadStation: false },
@@ -479,7 +480,8 @@ const rawStations = [
   { id: 134, url: "aHR0cHM6Ly9lYzQueWVzc3RyZWFtaW5nLm5ldDoxOTkwL3N0cmVhbT8=", name: ". T|h|a|l|a|m", category: "mp3_2", delayLoadStation: false },
   { id: 135, url: "aHR0cHM6Ly9zdHJlYW0tMTcxLnplbm8uZm0vMWh3a2JhbmJ6M3N0dj8=", name: ". T|a|m|i|l| |P|o|p| |40", category: "mp3_2", delayLoadStation: false },
 	{ id: 136, url: "aHR0cDovL2Fpci5wYy5jZG4uYml0Z3Jhdml0eS5jb20vYWlyL2xpdmUvcGJhdWRpbzA3OC9tYXN0ZXIubTN1OA==", name: ". D|h|a|r|m|a|p|u|r|i|", category: "live", delayLoadStation: false },
-  { id: 137, url: "aHR0cHM6Ly9jYmNyYWRpb2xpdmUuYWthbWFpemVkLm5ldC9obHMvbGl2ZS8yMDQwOTg3L0VTX1IxQUhGL21hc3Rlci5tM3U4", name: ". C|B|C M|o|n|c 2", category: "english", delayLoadStation: false }
+  { id: 137, url: "aHR0cHM6Ly9jYmNyYWRpb2xpdmUuYWthbWFpemVkLm5ldC9obHMvbGl2ZS8yMDQwOTg3L0VTX1IxQUhGL21hc3Rlci5tM3U4", name: ". C|B|C M|o|n|c 2", category: "english", delayLoadStation: false },
+    { id: 138, url: "aHR0cHM6Ly9yYWRpb3ZpZC5mb3huZXdzLmNvbS9obHMvbGl2ZS82NjE1NDcvUkFESU9WSUQvaW5kZXgubTN1OA==", name: ". F|O|X N|e|w|s", category: "english", delayLoadStation: false }
 ];
 
 
@@ -740,18 +742,23 @@ const rawStations = [
       switch (errorCode) {
         case e.target.error?.MEDIA_ERR_ABORTED:
           errorMessage = 'Playback aborted by user.';
+          ErrorNumberLocal=1001;
           break;
         case e.target.error?.MEDIA_ERR_NETWORK:
           errorMessage = 'Network error - cannot connect to stream.';
+          ErrorNumberLocal=1002;
           break;
         case e.target.error?.MEDIA_ERR_DECODE:
           errorMessage = 'Stream format not supported or corrupted.';
+          ErrorNumberLocal=1004;
           break;
         case e.target.error?.MEDIA_ERR_SRC_NOT_SUPPORTED:
           errorMessage = 'Stream source not supported or unavailable.';
+          ErrorNumberLocal=1005;
           break;
         default:
           errorMessage = 'Unknown playback error occurred.';
+          ErrorNumberLocal=1006;
           break;
       }
       
@@ -1062,6 +1069,7 @@ function adjustStationButtonWidths() {
           $('#clearStorage').off('click').on('click', async function() {
         try {
           safeClearMediaMetadata();
+          ErrorNumberLocal=0;
           $('#msg').text('');          localStorage.removeItem(CONFIG.STORAGE_KEYS.EXCLUDE);
           $('#excludeInput').val('');
 
@@ -1204,7 +1212,7 @@ function adjustStationButtonWidths() {
             const station = stations[currentIndex];
             if (station) {
               const stationName = station.name.replace(/\|/g, '');
-              $('#msg').text(`${station.id} ${stationName} (${lastStationLoadTime}s)`);
+              $('#msg').text(`${station.id} ${stationName} (${lastStationLoadTime}s) - ${ErrorNumberLocal}`);
               debugLog("Message updated with load time", `${lastStationLoadTime}s`);
             }
           }
@@ -1259,18 +1267,23 @@ function adjustStationButtonWidths() {
           switch (errorCode) {
             case audio.error?.MEDIA_ERR_ABORTED:
               errorType = 'MEDIA_ERR_ABORTED (Playback aborted)';
+              ErrorNumberLocal=2001;
               break;
             case audio.error?.MEDIA_ERR_NETWORK:
               errorType = 'MEDIA_ERR_NETWORK (Network error)';
+              ErrorNumberLocal=2002;
               break;
             case audio.error?.MEDIA_ERR_DECODE:
               errorType = 'MEDIA_ERR_DECODE (Decode error)';
+              ErrorNumberLocal=2003;
               break;
             case audio.error?.MEDIA_ERR_SRC_NOT_SUPPORTED:
               errorType = 'MEDIA_ERR_SRC_NOT_SUPPORTED (Source not supported)';
+              ErrorNumberLocal=2004;
               break;
             default:
               errorType = 'UNKNOWN_ERROR';
+              ErrorNumberLocal=2005;
           }
           
           debugLog("Audio event: error", `Code: ${errorCode}, Type: ${errorType}`);
