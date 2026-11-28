@@ -197,6 +197,20 @@
       font-weight: 600;
       z-index: 10;
     }
+    #errorMsg {
+      display: block;
+      width: fit-content;
+      max-width: 90vw;
+      min-height: 1.2em;
+      margin: 0 0 10px 0;
+      padding: 8px 18px;
+      border: 1px solid #e8a4a4;
+      border-radius: 6px;
+      background: #fff0f0;
+      color: #8b1e1e;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
   </style>
 </head>
 <body class="theme-ocean">
@@ -285,6 +299,7 @@
   <audio id="radioPlayer" controls playsinline></audio>
   <div>
     <span id="msg"></span>
+    <div id="errorMsg" role="status" aria-live="polite">No playback errors.</div>
   </div>
   <div class="station-list"></div>
   <div class="favorite-list"></div>
@@ -322,7 +337,8 @@
       BUTTON_PADDING_PX: 20,
       FETCH_CACHE: 'no-store',
       STATIONS_VERSION: '2',
-      DELAY_LOAD_TIMEOUT_MS: 100
+      DELAY_LOAD_TIMEOUT_MS: 100,
+      STALL_TIMEOUT_MS: 20000
     }
   };
 
@@ -446,6 +462,9 @@
   let isStationLoaded = false;
   let playbackRequestId = 0;
   let activeCanPlayHandler = null;
+  let stallRecoveryTimer = null;
+  let handledFailureRequestId = -1;
+  let recoveryAttemptedStationIds = new Set();
   let stationLoadStartTime = 0; // Track when station load begins
   let lastStationLoadTime = 0; // Store last station load time in seconds
   let ErrorNumberLocal = 0; // Global error code variable
@@ -630,7 +649,7 @@ const rawStations = [
    * @throws {Error} If station index is invalid
    * @returns {void}
    */
-  function playStation(index) {
+  function playStation(index, preservePlaybackError = false) {
     try {
       if (index < 0 || index >= stations.length) {
         throw new Error(`Invalid station index: ${index}`);
@@ -648,6 +667,9 @@ const rawStations = [
 
       const audio = document.getElementById('radioPlayer');
       const requestId = ++playbackRequestId;
+      if (!preservePlaybackError) $('#errorMsg').text('No playback errors.');
+      clearTimeout(stallRecoveryTimer);
+      stallRecoveryTimer = null;
       currentIndex = index;
       isStationLoaded = false;
       stationLoadStartTime = performance.now(); // Record load start time in milliseconds
@@ -675,7 +697,11 @@ const rawStations = [
       audio.removeAttribute('src');
 
       audio.onerror = () => {
-        if (requestId === playbackRequestId) handlePlaybackError(stationName, audio.error?.message || 'Unknown error');
+        if (requestId !== playbackRequestId || audio.error?.code === 1) return;
+        const errorMessage = audio.error?.message || (audio.error?.code === 4
+          ? 'Media source is unsupported or unavailable (error 4).'
+          : `Media playback error ${audio.error?.code || 'unknown'}.`);
+        handlePlaybackError(stationName, errorMessage, requestId);
       };
 
       const onCanPlay = () => {
@@ -696,14 +722,14 @@ const rawStations = [
           audio.hlsInstance = hls;
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (requestId !== playbackRequestId || !data.fatal) return;
-            handlePlaybackError(stationName, `HLS ${data.type} error: ${data.details}`);
+            handlePlaybackError(stationName, `HLS ${data.type} error: ${data.details}`, requestId);
             hls.destroy();
             if (audio.hlsInstance === hls) audio.hlsInstance = null;
           });
         } else if (audio.canPlayType('application/vnd.apple.mpegurl')) {
           audio.src = decodedUrl;
         } else {
-          handlePlaybackError(stationName, "HLS not supported on this browser.");
+          handlePlaybackError(stationName, "HLS not supported on this browser.", requestId);
         }
       } else {
         audio.src = decodedUrl;
@@ -726,7 +752,7 @@ const rawStations = [
           debugLog("Station loaded and playing", `ID: ${stationId}, Name: ${stationName}, Load Time: ${lastStationLoadTime}s`);
         }).catch(error => {
           if (requestId === playbackRequestId && !isExpectedPlaybackInterruption(error)) {
-            handlePlaybackError(stationName, error.message);
+            handlePlaybackError(stationName, error.message, requestId);
           }
         });
       }
@@ -988,6 +1014,7 @@ function adjustStationButtonWidths() {
 
   $(document).ready(async function() {
     try {
+      $('#errorMsg').text('No playback errors.');
       console.clear();
       $('#versionDisplay').text(`Version: ${appVersion}`);
       $('body').removeClass().addClass('theme-snow');
@@ -1082,7 +1109,12 @@ function adjustStationButtonWidths() {
       $('#categoryButtons button[data-cat="english"]').addClass('active-toggle');
       displayStations();
       $('.favorite-list').hide();
-      playStation(0);
+      currentIndex = 0;
+      const firstStation = stations[0];
+      if (firstStation) {
+        $('#msg').text(`${firstStation.id} ${firstStation.name.replace(/\|/g, '')} - Ready to play`);
+        highlightActiveStation();
+      }
 
       let isPlaying = false;
       const $playFirst = $('#playFirst');
@@ -1298,6 +1330,35 @@ function adjustStationButtonWidths() {
         }
       });
 
+      function clearStallRecoveryTimer() {
+        clearTimeout(stallRecoveryTimer);
+        stallRecoveryTimer = null;
+      }
+
+      function monitorStreamStall(eventType) {
+        if (audio.paused || audio.ended) return;
+        clearStallRecoveryTimer();
+        const requestId = playbackRequestId;
+        const station = stations[currentIndex];
+        if (!station) return;
+        stallRecoveryTimer = setTimeout(() => {
+          if (requestId !== playbackRequestId || audio.paused || audio.ended) return;
+          handlePlaybackError(
+            station.name.replace(/\|/g, ''),
+            `Stream stalled (${eventType}) for ${CONFIG.DEFAULTS.STALL_TIMEOUT_MS / 1000} seconds.`,
+            requestId
+          );
+        }, CONFIG.DEFAULTS.STALL_TIMEOUT_MS);
+      }
+
+      audio.addEventListener('waiting', () => monitorStreamStall('waiting'));
+      audio.addEventListener('stalled', () => monitorStreamStall('stalled'));
+      audio.addEventListener('playing', () => {
+        clearStallRecoveryTimer();
+        recoveryAttemptedStationIds.clear();
+        if (BROWSER.hasMediaSession) navigator.mediaSession.playbackState = 'playing';
+      });
+
       /**
        * Pause event: Fired when audio playback is paused
        */
@@ -1454,12 +1515,38 @@ function adjustStationButtonWidths() {
     }
   });
 
-  function handlePlaybackError(stationName, errorMessage) {
+  function handlePlaybackError(stationName, errorMessage, requestId = playbackRequestId) {
+    if (requestId !== playbackRequestId || handledFailureRequestId === requestId) return;
+    handledFailureRequestId = requestId;
+    clearTimeout(stallRecoveryTimer);
+    stallRecoveryTimer = null;
     console.error(`Playback failed for "${stationName}": ${errorMessage}`);
     $('.station-list').removeClass('loading');
     $('#msg').text(`Playback failed for ${stationName}: ${errorMessage}`);
     const currentLoadTime = lastStationLoadTime > 0 ? ` (${lastStationLoadTime}s)` : '';
     safeSetMediaMetadata(stationName.replace(/\|/g, ' ') + currentLoadTime, `Playback error: ${errorMessage}`);
+
+    const failedStation = stations[currentIndex];
+    if (failedStation) recoveryAttemptedStationIds.add(failedStation.id);
+    const excludedIds = parseExcludeIds($('#excludeInput').val() || '');
+    let nextIndex = -1;
+    for (let offset = 1; offset <= stations.length; offset++) {
+      const candidateIndex = (currentIndex + offset) % stations.length;
+      const candidate = stations[candidateIndex];
+      if (!excludedIds.includes(candidate.id) && !recoveryAttemptedStationIds.has(candidate.id)) {
+        nextIndex = candidateIndex;
+        break;
+      }
+    }
+
+    if (nextIndex >= 0) {
+      const nextStation = stations[nextIndex];
+      recoveryAttemptedStationIds.add(nextStation.id);
+      $('#errorMsg').text(`Playback error: ${stationName}: ${errorMessage} Trying next station: ${nextStation.id} ${nextStation.name.replace(/\|/g, '')}.`);
+      playStation(nextIndex, true);
+    } else {
+      $('#errorMsg').text(`Playback error: ${stationName}: ${errorMessage} No other available stations remain.`);
+    }
   }
 </script>
 </body>
