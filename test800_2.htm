@@ -314,7 +314,7 @@
   // ============================================================================
   // APPLICATION CONFIGURATION & CONSTANTS  
   // ============================================================================
-  const appVersion = "8.1.2.3";
+  const appVersion = "8.1.2.4";
   const DEBUG_MODE = false;
 
   // Configuration object for centralized management
@@ -1534,7 +1534,15 @@ function adjustStationButtonWidths() {
           stationPlayabilityStatus = '';
           hasStationBeenClicked = true;
         }
-        validateAndPlayStation($(this).data('idx'));
+        const selectedIndex = $(this).data('idx');
+        const selectedStation = stations[selectedIndex];
+        if (selectedStation) {
+          const selectedName = selectedStation.name.replace(/\|/g, '');
+          // Set metadata within the click gesture, before asynchronous validation.
+          safeSetMediaMetadata(`${selectedStation.id} ${selectedName}${stationPlayabilityStatus}`, 'Live Radio');
+          setNavigationHandlers();
+        }
+        validateAndPlayStation(selectedIndex);
       });
 
       $(document).on('click', '.fav-btn', function(e) {
@@ -1600,7 +1608,6 @@ function adjustStationButtonWidths() {
        */
       audio.addEventListener('play', function() {
         try {
-          stationSwitchInProgress = false;
           setMediaSessionPlaybackState('playing');
           updateCurrentStationMediaMetadata();
           debugLog("Audio event: play", `Station: ${stations[currentIndex]?.name || 'Unknown'}`);
