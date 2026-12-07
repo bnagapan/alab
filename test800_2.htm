@@ -426,6 +426,15 @@
     }
   }
 
+  function syncMediaSessionPlaybackState() {
+    try {
+      if (!BROWSER.hasMediaSession || !audioPlayer) return;
+      navigator.mediaSession.playbackState = audioPlayer.paused ? 'paused' : 'playing';
+    } catch (error) {
+      debugLog('Media Session playback state update failed', error.message);
+    }
+  }
+
   // ============================================================================
   // LOGGING UTILITIES
   // ============================================================================
@@ -725,12 +734,12 @@ const rawStations = [
     if (!isValidStation(station)) return;
     const stationName = station.name.replace(/\|/g, '');
     if (!playable) {
-      stationPlayabilityStatus = ' - Not playable';
+      stationPlayabilityStatus = ' - 0';
       recordFailedStationId(station.id, 'pre-play validation');
       lastFailedStationStatus = `Failed: ${station.id} ${stationName} - 0`;
       debugLog('Pre-play check returned false; attempting playback anyway', `ID: ${station.id}`);
     } else {
-      stationPlayabilityStatus = ' - Playable';
+      stationPlayabilityStatus = ' - 1';
     }
 
     if (!preservePlaybackError) $('#errorMsg').text('No playback errors.');
@@ -927,22 +936,18 @@ const rawStations = [
         audio.src = decodedUrl;
       }
 
-      try {
-        if (BROWSER.hasMediaSession) navigator.mediaSession.playbackState = 'playing';
-      } catch (error) {
-        debugLog("Media Session playback state update failed", error.message);
-      }
-
       const playPromise = audio.play();
       if (playPromise) {
         playPromise.then(() => {
           if (requestId !== playbackRequestId) return;
+          syncMediaSessionPlaybackState();
           const loadTimeMs = performance.now() - stationLoadStartTime;
           lastStationLoadTime = parseFloat((loadTimeMs / 1000).toFixed(2));
           safeSetMediaMetadata(`${stationId} ${stationName} (${lastStationLoadTime}s)${stationPlayabilityStatus}`, "Playing");
           setNavigationHandlers();
           debugLog("Station loaded and playing", `ID: ${stationId}, Name: ${stationName}, Load Time: ${lastStationLoadTime}s`);
         }).catch(error => {
+          syncMediaSessionPlaybackState();
           if (requestId === playbackRequestId && !isExpectedPlaybackInterruption(error)) {
             handlePlaybackError(stationName, error.message, requestId);
           }
@@ -1578,7 +1583,7 @@ function adjustStationButtonWidths() {
        */
       audio.addEventListener('play', function() {
         try {
-          if (BROWSER.hasMediaSession) navigator.mediaSession.playbackState = 'playing';
+          syncMediaSessionPlaybackState();
           debugLog("Audio event: play", `Station: ${stations[currentIndex]?.name || 'Unknown'}`);
           console.log(`▶ Playback started - ${new Date().toLocaleTimeString()}`);
           
@@ -1623,7 +1628,7 @@ function adjustStationButtonWidths() {
       audio.addEventListener('playing', () => {
         clearStallRecoveryTimer();
         recoveryAttemptedStationIds.clear();
-        if (BROWSER.hasMediaSession) navigator.mediaSession.playbackState = 'playing';
+        syncMediaSessionPlaybackState();
       });
 
       /**
@@ -1631,7 +1636,7 @@ function adjustStationButtonWidths() {
        */
       audio.addEventListener('pause', function() {
         try {
-          if (BROWSER.hasMediaSession && audio.paused) navigator.mediaSession.playbackState = 'paused';
+          syncMediaSessionPlaybackState();
           debugLog("Audio event: pause", `Current time: ${audio.currentTime}s`);
           console.log(`⏸ Playback paused - ${new Date().toLocaleTimeString()}`);
         } catch (error) {
@@ -1645,6 +1650,7 @@ function adjustStationButtonWidths() {
        */
       audio.addEventListener('ended', function() {
         try {
+          syncMediaSessionPlaybackState();
           debugLog("Audio event: ended", `Station completed: ${stations[currentIndex]?.name || 'Unknown'}`);
           console.log(`✓ Playback ended - Auto-advancing to next station - ${new Date().toLocaleTimeString()}`);
           
