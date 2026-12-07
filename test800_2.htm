@@ -315,7 +315,7 @@
   // APPLICATION CONFIGURATION & CONSTANTS
   // ============================================================================
   const appVersion = "8.1.2.0";
-  const DEBUG_MODE = false;
+  const DEBUG_MODE = true;
 
   // Configuration object for centralized management
   const CONFIG = {
@@ -742,7 +742,7 @@ const rawStations = [
     nextPlayableStation = null;
     nextPlayableStationStatus = '';
     const currentStation = stations[startIndex];
-    debugLog('Searching forward for next playable station', `After ID: ${currentStation?.id ?? 'Unknown'}`);
+    debugLog('Checking immediate next station', `After ID: ${currentStation?.id ?? 'Unknown'}`);
     const excludedIds = parseExcludeIds($('#excludeInput').val() || '');
     const playlist = isShowingFavorites && favorites.length
       ? favorites.map(id => stations.find(station => station.id === id)).filter(Boolean)
@@ -753,35 +753,36 @@ const rawStations = [
       const candidate = playlist[(playlistIndex + offset + playlist.length) % playlist.length];
       if (!candidate || excludedIds.includes(candidate.id)) continue;
 
-      // The current station already passed pre-play validation and is playing.
+      // Wrapping to the current station is the only candidate when no other
+      // eligible station exists in the active playlist.
       if (candidate.id === currentStation?.id) {
         if (requestId !== playbackRequestId) return;
         nextPlayableStation = candidate;
         nextPlayableStationStatus = '1';
-        debugLog('Next playable station found by wrapping to current station', `ID: ${candidate.id}`);
+        debugLog('Immediate next station wraps to the current station', `ID: ${candidate.id}`);
         updateNextStationStatusMessage(requestId);
         return;
       }
 
-      debugLog('Checking next station candidate URL', `ID: ${candidate.id}, Name: ${candidate.name.replace(/\|/g, '')}`);
+      debugLog('Checking immediate next station URL', `ID: ${candidate.id}, Name: ${candidate.name.replace(/\|/g, '')}`);
       const playable = await isStationPlayable(candidate);
       if (requestId !== playbackRequestId) return;
-      debugLog('Next station candidate checked', `ID: ${candidate.id}, Name: ${candidate.name.replace(/\|/g, '')}, Playable: ${playable}`);
-
+      nextPlayableStationStatus = playable ? '1' : '0';
       if (playable) {
         nextPlayableStation = candidate;
-        nextPlayableStationStatus = '1';
-        debugLog('Next playable station found', `ID: ${candidate.id}, Name: ${candidate.name.replace(/\|/g, '')}`);
-        updateNextStationStatusMessage(requestId);
-        return;
+      } else {
+        recordFailedStationId(candidate.id, 'immediate next station check');
+        lastFailedStationStatus = `Failed: ${candidate.id} ${candidate.name.replace(/\|/g, '')} - 0`;
+        debugLog('Failed immediate next station recorded in status message', lastFailedStationStatus);
       }
-
-      recordFailedStationId(candidate.id, 'next station scan');
+      debugLog('Immediate next station playability checked', `ID: ${candidate.id}, Name: ${candidate.name.replace(/\|/g, '')}, Playable: ${playable}`);
+      updateNextStationStatusMessage(requestId);
+      return;
     }
 
     if (requestId === playbackRequestId) {
       nextPlayableStationStatus = '0';
-      debugLog('No playable station found in the remaining playlist', `After ID: ${currentStation?.id ?? 'Unknown'}`);
+      debugLog('No eligible immediate next station found', `After ID: ${currentStation?.id ?? 'Unknown'}`);
       updateNextStationStatusMessage(requestId);
     }
   }
@@ -803,6 +804,7 @@ const rawStations = [
 
   function clearLastFailedStationId(source) {
     lastFailedStationId = null;
+    lastFailedStationStatus = '';
     debugLog('Last failed station ID cleared', `ID: ${lastFailedStationId}, Source: ${source}`);
   }
 
