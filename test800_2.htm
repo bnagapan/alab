@@ -312,10 +312,10 @@
 
   <script>
   // ============================================================================
-  // APPLICATION CONFIGURATION & CONSTANTS
+  // APPLICATION CONFIGURATION & CONSTANTS  
   // ============================================================================
-  const appVersion = "8.1.2.0";
-  const DEBUG_MODE = true;
+  const appVersion = "8.1.2.2";
+  const DEBUG_MODE = false;
 
   // Configuration object for centralized management
   const CONFIG = {
@@ -426,21 +426,6 @@
     }
   }
 
-  function setMediaSessionPlaybackState(state) {
-    try {
-      if (BROWSER.hasMediaSession) navigator.mediaSession.playbackState = state;
-    } catch (error) {
-      debugLog('Media Session playback state update failed', error.message);
-    }
-  }
-
-  function updateCurrentStationMediaMetadata() {
-    const station = stations[currentIndex];
-    if (!station) return;
-    const stationName = station.name.replace(/\|/g, '');
-    safeSetMediaMetadata(`${station.id} ${stationName}${stationPlayabilityStatus}`, 'Live Radio');
-  }
-
   // ============================================================================
   // LOGGING UTILITIES
   // ============================================================================
@@ -477,7 +462,6 @@
   let isStationLoaded = false;
   let playbackRequestId = 0;
   let stationValidationRequestId = 0;
-  let stationSwitchInProgress = false;
   let activeCanPlayHandler = null;
   let stallRecoveryTimer = null;
   let handledFailureRequestId = -1;
@@ -741,12 +725,12 @@ const rawStations = [
     if (!isValidStation(station)) return;
     const stationName = station.name.replace(/\|/g, '');
     if (!playable) {
-      stationPlayabilityStatus = ' - 0';
+      stationPlayabilityStatus = ' - Not playable';
       recordFailedStationId(station.id, 'pre-play validation');
       lastFailedStationStatus = `Failed: ${station.id} ${stationName} - 0`;
       debugLog('Pre-play check returned false; attempting playback anyway', `ID: ${station.id}`);
     } else {
-      stationPlayabilityStatus = ' - 1';
+      stationPlayabilityStatus = ' - Playable';
     }
 
     if (!preservePlaybackError) $('#errorMsg').text('No playback errors.');
@@ -887,7 +871,7 @@ const rawStations = [
 
       $('#msg').text(stationId + ' ' + stationName);
       $('.station-list').addClass('loading');
-      safeSetMediaMetadata(`${stationId} ${stationName}${stationPlayabilityStatus}`, "Initializing...");
+      safeSetMediaMetadata(stationId + " " + stationName, "Initializing...");
 
       if (audio.hlsInstance) {
         audio.hlsInstance.detachMedia();
@@ -900,7 +884,6 @@ const rawStations = [
         activeCanPlayHandler = null;
       }
 
-      stationSwitchInProgress = true;
       audio.pause();
       audio.src = '';
       audio.removeAttribute('src');
@@ -944,22 +927,23 @@ const rawStations = [
         audio.src = decodedUrl;
       }
 
-      setNavigationHandlers();
+      try {
+        if (BROWSER.hasMediaSession) navigator.mediaSession.playbackState = 'playing';
+      } catch (error) {
+        debugLog("Media Session playback state update failed", error.message);
+      }
+
       const playPromise = audio.play();
       if (playPromise) {
         playPromise.then(() => {
           if (requestId !== playbackRequestId) return;
-          stationSwitchInProgress = false;
-          if (!audio.paused) setMediaSessionPlaybackState('playing');
           const loadTimeMs = performance.now() - stationLoadStartTime;
           lastStationLoadTime = parseFloat((loadTimeMs / 1000).toFixed(2));
           safeSetMediaMetadata(`${stationId} ${stationName} (${lastStationLoadTime}s)${stationPlayabilityStatus}`, "Playing");
+          setNavigationHandlers();
           debugLog("Station loaded and playing", `ID: ${stationId}, Name: ${stationName}, Load Time: ${lastStationLoadTime}s`);
         }).catch(error => {
-          if (requestId !== playbackRequestId) return;
-          stationSwitchInProgress = false;
-          if (audio.paused) setMediaSessionPlaybackState('paused');
-          if (!isExpectedPlaybackInterruption(error)) {
+          if (requestId === playbackRequestId && !isExpectedPlaybackInterruption(error)) {
             handlePlaybackError(stationName, error.message, requestId);
           }
         });
@@ -967,7 +951,6 @@ const rawStations = [
 
       highlightActiveStation();
     } catch (error) {
-      stationSwitchInProgress = false;
       errorLog("playStation failed", error);
       handlePlaybackError("Unknown", error.message);
     }
@@ -996,12 +979,8 @@ const rawStations = [
       });
       
       safeSetActionHandler("play", () => audioPlayer.play());
-      safeSetActionHandler("pause", () => {
-        stationSwitchInProgress = false;
-        return audioPlayer.pause();
-      });
+      safeSetActionHandler("pause", () => audioPlayer.pause());
       safeSetActionHandler("stop", () => {
-        stationSwitchInProgress = false;
         audioPlayer.pause();
         audioPlayer.currentTime = 0;
       });
@@ -1410,7 +1389,6 @@ function adjustStationButtonWidths() {
 
       $playFirst.off('click').on('click', function() {
         if (isPlaying) {
-          stationSwitchInProgress = false;
           audio.pause();
         } else {
           // Play first non-excluded station
@@ -1600,9 +1578,7 @@ function adjustStationButtonWidths() {
        */
       audio.addEventListener('play', function() {
         try {
-          stationSwitchInProgress = false;
-          setMediaSessionPlaybackState('playing');
-          updateCurrentStationMediaMetadata();
+          if (BROWSER.hasMediaSession) navigator.mediaSession.playbackState = 'playing';
           debugLog("Audio event: play", `Station: ${stations[currentIndex]?.name || 'Unknown'}`);
           console.log(`▶ Playback started - ${new Date().toLocaleTimeString()}`);
           
@@ -1647,9 +1623,7 @@ function adjustStationButtonWidths() {
       audio.addEventListener('playing', () => {
         clearStallRecoveryTimer();
         recoveryAttemptedStationIds.clear();
-        stationSwitchInProgress = false;
-        setMediaSessionPlaybackState('playing');
-        updateCurrentStationMediaMetadata();
+        if (BROWSER.hasMediaSession) navigator.mediaSession.playbackState = 'playing';
       });
 
       /**
@@ -1657,9 +1631,7 @@ function adjustStationButtonWidths() {
        */
       audio.addEventListener('pause', function() {
         try {
-          if (!stationSwitchInProgress && audio.paused) {
-            setMediaSessionPlaybackState('paused');
-          }
+          if (BROWSER.hasMediaSession && audio.paused) navigator.mediaSession.playbackState = 'paused';
           debugLog("Audio event: pause", `Current time: ${audio.currentTime}s`);
           console.log(`⏸ Playback paused - ${new Date().toLocaleTimeString()}`);
         } catch (error) {
@@ -1673,7 +1645,6 @@ function adjustStationButtonWidths() {
        */
       audio.addEventListener('ended', function() {
         try {
-          setMediaSessionPlaybackState('paused');
           debugLog("Audio event: ended", `Station completed: ${stations[currentIndex]?.name || 'Unknown'}`);
           console.log(`✓ Playback ended - Auto-advancing to next station - ${new Date().toLocaleTimeString()}`);
           
@@ -1763,7 +1734,7 @@ function adjustStationButtonWidths() {
             
             // Keep Media Session active with loading status (use current load time if available)
             const currentLoadTime = lastStationLoadTime > 0 ? ` (${lastStationLoadTime}s)` : '';
-            safeSetMediaMetadata(`${stationId} ${stationName}${currentLoadTime}${stationPlayabilityStatus}`, "Loading stream (may take a moment)...");
+            safeSetMediaMetadata(stationId + " " + stationName + currentLoadTime, "Loading stream (may take a moment)...");
             
             // Display loading message to user
             $('#msg').text(`${stationId} ${stationName} - Loading stream...`);
@@ -1825,7 +1796,7 @@ function adjustStationButtonWidths() {
       : `Failed: ${stationName} - 0`;
     $('#msg').text(`Playback failed for ${stationName}: ${errorMessage} | ${lastFailedStationStatus}`);
     const currentLoadTime = lastStationLoadTime > 0 ? ` (${lastStationLoadTime}s)` : '';
-    safeSetMediaMetadata(`${stationName.replace(/\|/g, ' ')}${currentLoadTime}${stationPlayabilityStatus}`, `Playback error: ${errorMessage}`);
+    safeSetMediaMetadata(stationName.replace(/\|/g, ' ') + currentLoadTime, `Playback error: ${errorMessage}`);
 
     if (failedStation) recoveryAttemptedStationIds.add(failedStation.id);
     const excludedIds = parseExcludeIds($('#excludeInput').val() || '');
