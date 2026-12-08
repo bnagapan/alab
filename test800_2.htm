@@ -950,6 +950,7 @@ const rawStations = [
       }
 
       setNavigationHandlers();
+      setMediaSessionPlaybackState('playing');
       const playPromise = audio.play();
       if (playPromise) {
         playPromise.then(() => {
@@ -999,15 +1000,26 @@ const rawStations = [
         else navigateStations(1);
       });
       
-      safeSetActionHandler("play", () => audioPlayer.play());
+      safeSetActionHandler("play", () => {
+        const playPromise = audioPlayer.play();
+        if (playPromise) {
+          playPromise.then(() => {
+            if (!audioPlayer.paused) setMediaSessionPlaybackState('playing');
+          }).catch(error => {
+            errorLog("Media Session play action failed", error);
+          });
+        }
+      });
       safeSetActionHandler("pause", () => {
         stationSwitchInProgress = false;
-        return audioPlayer.pause();
+        audioPlayer.pause();
+        if (audioPlayer.paused) setMediaSessionPlaybackState('paused');
       });
       safeSetActionHandler("stop", () => {
         stationSwitchInProgress = false;
         audioPlayer.pause();
         audioPlayer.currentTime = 0;
+        if (audioPlayer.paused) setMediaSessionPlaybackState('paused');
       });
       
       // Disable seek actions (not supported for live streams)
