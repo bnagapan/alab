@@ -314,7 +314,7 @@
   // ============================================================================
   // APPLICATION CONFIGURATION & CONSTANTS  
   // ============================================================================
-  const appVersion = "8.1.2.4";
+  const appVersion = "8.1.2.5";
   const DEBUG_MODE = false;
 
   // Configuration object for centralized management
@@ -428,6 +428,11 @@
 
   function setMediaSessionPlaybackState(state) {
     try {
+      const audio = document.getElementById('radioPlayer');
+      if (state === 'paused' && audio && !audio.paused && !audio.ended) {
+        debugLog('Ignoring stale paused state while audio is active', `Request ID: ${playbackRequestId}`);
+        return;
+      }
       if (BROWSER.hasMediaSession) navigator.mediaSession.playbackState = state;
     } catch (error) {
       debugLog('Media Session playback state update failed', error.message);
@@ -949,7 +954,6 @@ const rawStations = [
       if (playPromise) {
         playPromise.then(() => {
           if (requestId !== playbackRequestId) return;
-          stationSwitchInProgress = false;
           if (!audio.paused) setMediaSessionPlaybackState('playing');
           const loadTimeMs = performance.now() - stationLoadStartTime;
           lastStationLoadTime = parseFloat((loadTimeMs / 1000).toFixed(2));
@@ -1680,6 +1684,10 @@ function adjustStationButtonWidths() {
        */
       audio.addEventListener('ended', function() {
         try {
+          if (stationSwitchInProgress || !audio.ended || !audio.paused) {
+            debugLog('Ignoring stale ended event', `Switching: ${stationSwitchInProgress}, Ended: ${audio.ended}, Paused: ${audio.paused}`);
+            return;
+          }
           setMediaSessionPlaybackState('paused');
           debugLog("Audio event: ended", `Station completed: ${stations[currentIndex]?.name || 'Unknown'}`);
           console.log(`✓ Playback ended - Auto-advancing to next station - ${new Date().toLocaleTimeString()}`);
