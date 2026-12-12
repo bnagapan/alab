@@ -315,11 +315,60 @@
   // APPLICATION CONFIGURATION & CONSTANTS
   // ============================================================================
   const appVersion = "7.6.8.5";
-  let nextStationPlayStatus = 0;
+  let nextStationPlayStatus = '';
+  let nextStationStatusCheckId = 0;
   const DEBUG_MODE = false;
 
-  function getNextStationPlayStatus(station) {
-    return station?.id ?? '';
+  async function getNextStationPlayStatus() {
+    const checkId = ++nextStationStatusCheckId;
+    nextStationPlayStatus = '';
+    if (!stations.length) {
+      nextStationPlayStatus = ' | 0';
+      return nextStationPlayStatus;
+    }
+
+    const nextIndex = (currentIndex + 1) % stations.length;
+    const nextStation = stations[nextIndex];
+    const decodedUrl = decodeUrl(nextStation.url);
+    const shouldLogCheck = !BROWSER.isAndroid && !BROWSER.isIOS;
+
+    if (shouldLogCheck) {
+      console.debug('[DEBUG] Checking next station stream', { stationId: nextStation.id });
+    }
+
+    if (!decodedUrl) {
+      const status = `${nextStation.id} | 0`;
+      if (checkId === nextStationStatusCheckId) nextStationPlayStatus = status;
+      if (shouldLogCheck) {
+        console.debug('[DEBUG] Next station URL could not be decoded', status);
+      }
+      return status;
+    }
+
+    try {
+      const response = await fetch(decodedUrl, {
+        method: 'HEAD',
+        cache: 'no-store',
+      });
+      const status = `${nextStation.id} | ${response.status}`;
+      if (checkId === nextStationStatusCheckId) nextStationPlayStatus = status;
+      if (shouldLogCheck) {
+        console.debug('[DEBUG] Next station stream check completed', status);
+      }
+      return status;
+    } catch (error) {
+      // A fetch failure (including a CORS block) does not expose an HTTP status.
+      const status = `${nextStation.id} | 0`;
+      if (checkId === nextStationStatusCheckId) nextStationPlayStatus = status;
+      debugLog(`Could not check next station ${nextStation.id}`, error.message);
+      if (shouldLogCheck) {
+        console.debug('[DEBUG] Next station stream check failed', {
+          status,
+          error: error.message,
+        });
+      }
+      return status;
+    }
   }
 
   // Configuration object for centralized management
@@ -672,6 +721,8 @@ const rawStations = [
 
       const audio = document.getElementById('radioPlayer');
       const requestId = ++playbackRequestId;
+      nextStationStatusCheckId++;
+      nextStationPlayStatus = '';
       if (!preservePlaybackError) $('#errorMsg').text('No playback errors.');
       clearTimeout(stallRecoveryTimer);
       stallRecoveryTimer = null;
@@ -748,12 +799,13 @@ const rawStations = [
 
       const playPromise = audio.play();
       if (playPromise) {
-        playPromise.then(() => {
+        playPromise.then(async () => {
           if (requestId !== playbackRequestId) return;
           const loadTimeMs = performance.now() - stationLoadStartTime;
           lastStationLoadTime = parseFloat((loadTimeMs / 1000).toFixed(2));
-          safeSetMediaMetadata(`${stationId} ${stationName} (${lastStationLoadTime}s)`, "Playing " + getNextStationPlayStatus(station));
-          getNextStationPlayStatus(station);
+          const nextStatus = await getNextStationPlayStatus();
+          if (requestId !== playbackRequestId) return;
+          safeSetMediaMetadata(`${stationId} ${stationName} (${lastStationLoadTime}s)`, `Playing; next ${nextStatus}`);
           setNavigationHandlers();
           debugLog("Station loaded and playing", `ID: ${stationId}, Name: ${stationName}, Load Time: ${lastStationLoadTime}s`);
         }).catch(error => {
@@ -888,7 +940,6 @@ const rawStations = [
     } while (excludeIds.includes(stations[newIndex].id));
 
     playStation(newIndex);
-    getNextStationPlayStatus(stations[newIndex]);
   }
 
   /**
@@ -1021,6 +1072,8 @@ function adjustStationButtonWidths() {
 
   $(document).ready(async function() {
     try {
+      nextStationStatusCheckId++;
+      nextStationPlayStatus = '';
       $('#errorMsg').text('No playback errors.');
       console.clear();
       $('#versionDisplay').text(`Version: ${appVersion}`);
