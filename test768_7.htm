@@ -314,72 +314,55 @@
   // ============================================================================
   // APPLICATION CONFIGURATION & CONSTANTS
   // ============================================================================
-  const appVersion = "7.6.7.0";
+  const appVersion = "7.6.7.1";
   let nextStationPlayStatus = '';
   let nextStationStatusCheckId = 0;
-  let nextStatusStationId = null;
-  const DEBUG_MODE = true;
+  let navigationReadinessCheckId = 0;
+  const DEBUG_MODE = false;
 
-  async function getNextStationPlayStatus() {
-    const checkId = ++nextStationStatusCheckId;
-    nextStationPlayStatus = '';
-    if (!stations.length) {
-      nextStationPlayStatus = ' | 0';
-      nextStatusStationId = null;
-      return 0;
-    }
-
-    const nextIndex = (currentIndex + 1) % stations.length;
-    const nextStation = stations[nextIndex];
-    const decodedUrl = decodeUrl(nextStation.url);
-    const shouldLogCheck = !BROWSER.isAndroid && !BROWSER.isIOS;
-
-    if (shouldLogCheck) {
-      console.debug('[DEBUG] Checking next station stream', { stationId: nextStation.id });
-    }
-
-    if (!decodedUrl) {
-      const status = 0;
-      if (checkId === nextStationStatusCheckId) {
-        nextStationPlayStatus = `${nextStation.id} | 0`;
-        nextStatusStationId = nextStation.id;
-      }
-      if (shouldLogCheck) {
-        console.debug('[DEBUG] Next station URL could not be decoded', status);
-      }
-      return status;
-    }
+  async function checkStationPlaybackReady(station) {
+    const decodedUrl = decodeUrl(station.url);
+    if (!decodedUrl) return 0;
 
     try {
       const response = await fetch(decodedUrl, {
         method: 'HEAD',
         cache: 'no-store',
       });
-      const status = response.ok ? 1 : 0;
-      if (checkId === nextStationStatusCheckId) {
-        nextStationPlayStatus = `${nextStation.id} | ${response.status}`;
-        nextStatusStationId = nextStation.id;
-      }
-      if (shouldLogCheck) {
-        console.debug('[DEBUG] Next station stream check completed', status);
-      }
-      return status;
+      return response.ok ? 1 : 0;
     } catch (error) {
-      // A fetch failure (including a CORS block) does not expose an HTTP status.
-      const status = 0;
-      if (checkId === nextStationStatusCheckId) {
-        nextStationPlayStatus = `${nextStation.id} | 0`;
-        nextStatusStationId = nextStation.id;
-      }
-      debugLog(`Could not check next station ${nextStation.id}`, error.message);
-      if (shouldLogCheck) {
-        console.debug('[DEBUG] Next station stream check failed', {
-          status,
-          error: error.message,
-        });
-      }
-      return status;
+      debugLog(`Could not check station ${station.id}`, error.message);
+      return 0;
     }
+  }
+
+  async function getNextStationPlayStatus() {
+    const checkId = ++nextStationStatusCheckId;
+    nextStationPlayStatus = '';
+    if (!stations.length) {
+      nextStationPlayStatus = ' | 0';
+      return 0;
+    }
+
+    const nextIndex = (currentIndex + 1) % stations.length;
+    const nextStation = stations[nextIndex];
+    const shouldLogCheck = !BROWSER.isAndroid && !BROWSER.isIOS;
+
+    if (shouldLogCheck) {
+      console.debug('[DEBUG] Checking next station stream', { stationId: nextStation.id });
+    }
+
+    const status = await checkStationPlaybackReady(nextStation);
+    if (checkId === nextStationStatusCheckId) {
+      nextStationPlayStatus = `${nextStation.id} | ${status}`;
+    }
+    if (shouldLogCheck) {
+      console.debug('[DEBUG] Next station stream check completed', {
+        stationId: nextStation.id,
+        status,
+      });
+    }
+    return status;
   }
 
   // Configuration object for centralized management
@@ -722,6 +705,8 @@ const rawStations = [
         throw new Error(`Invalid station index: ${index}`);
       }
 
+      navigationReadinessCheckId++;
+
       const station = stations[index];
       if (!isValidStation(station)) {
         throw new Error("Invalid station data");
@@ -927,29 +912,32 @@ const rawStations = [
     }
     let currentId = stations[currentIndex].id;
     let favIndex = favorites.findIndex(id => id === currentId);
-    let nextIndex = (favIndex + dir + favorites.length) % favorites.length;
-    let newIndex = stations.findIndex(s => s.id === favorites[nextIndex]);
-    const followingFavorite = () => {
-      const followingIndex = (nextIndex + dir + favorites.length) % favorites.length;
-      return stations.findIndex(s => s.id === favorites[followingIndex]);
-    };
-    playStationUsingNextStatus(newIndex, followingFavorite);
+    const candidates = [];
+    for (let offset = 1; offset <= favorites.length; offset++) {
+      const favoriteIndex = (favIndex + dir * offset + favorites.length * 2) % favorites.length;
+      const stationIndex = stations.findIndex(s => s.id === favorites[favoriteIndex]);
+      if (stationIndex >= 0 && !candidates.includes(stationIndex)) candidates.push(stationIndex);
+    }
+    playFirstReadyStation(candidates);
   }
 
-  // Reuse the readiness result gathered while the current station was playing.
-  // The result is only applied when it belongs to the station being selected.
-  function playStationUsingNextStatus(index, getFollowingIndex) {
-    if (index < 0 || index >= stations.length) return;
-    if (index === 0 || stations[index].id !== nextStatusStationId || nextStatus === 1) {
-      playStation(index);
-      return;
-    }
+  async function playFirstReadyStation(candidateIndices) {
+    const checkId = ++navigationReadinessCheckId;
+    for (const index of candidateIndices) {
+      if (checkId !== navigationReadinessCheckId) return;
+      if (index < 0 || index >= stations.length) continue;
+      if (index === 0) {
+        playStation(index);
+        return;
+      }
 
-    const followingIndex = getFollowingIndex();
-    if (followingIndex >= 0 && followingIndex !== index) {
-      playStation(followingIndex);
-    } else {
-      playStation(index);
+      const status = await checkStationPlaybackReady(stations[index]);
+      if (checkId !== navigationReadinessCheckId) return;
+      if (status === 1) {
+        playStation(index);
+        return;
+      }
+      debugLog(`Skipping station ${stations[index].id}; readiness check failed`);
     }
   }
 
@@ -961,26 +949,16 @@ const rawStations = [
     const excludeValue = $('#excludeInput').val() || '';
     const excludeIds = parseExcludeIds(excludeValue);
 
-    let attempts = 0;
-    let newIndex = currentIndex;
-
-    do {
-      newIndex = (newIndex + dir + stations.length) % stations.length;
-      attempts++;
-      if (attempts > stations.length) {
-        errorLog("All stations are excluded");
-        return;
-      }
-    } while (excludeIds.includes(stations[newIndex].id));
-
-    playStationUsingNextStatus(newIndex, () => {
-      let followingIndex = newIndex;
-      for (let attempt = 0; attempt < stations.length; attempt++) {
-        followingIndex = (followingIndex + dir + stations.length) % stations.length;
-        if (!excludeIds.includes(stations[followingIndex].id)) return followingIndex;
-      }
-      return -1;
-    });
+    const candidates = [];
+    for (let offset = 1; offset <= stations.length; offset++) {
+      const index = (currentIndex + dir * offset + stations.length * 2) % stations.length;
+      if (!excludeIds.includes(stations[index].id)) candidates.push(index);
+    }
+    if (!candidates.length) {
+      errorLog("All stations are excluded");
+      return;
+    }
+    playFirstReadyStation(candidates);
   }
 
   /**
