@@ -1275,11 +1275,11 @@ function adjustStationButtonWidths() {
               return;
             }
             try {
-              await fetchRemoteStations();
+              const loadedStations = await fetchRemoteStations();
               applyActiveCategory();
               displayStations();
               $('#msg').text('Stations loaded from remote URL!');
-              debugLog("Remote stations loaded successfully", `Total: ${remoteStations.length}`);
+              debugLog("Remote stations loaded successfully", `Total: ${loadedStations.length}`);
             } catch (e) {
               $('#msg').text(`Error: ${e.message}`);
               errorLog("Remote station loading failed", e);
