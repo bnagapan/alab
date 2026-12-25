@@ -79,18 +79,18 @@
     }
     #toggleButtonsGroup input[type="checkbox"] { accent-color: var(--settings-accent); }
     #toggleButtonsGroup .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-    #toggleButtonsGroup .setting-field { display: grid; grid-template-columns: minmax(165px, 220px) minmax(0, 1fr); align-items: center; gap: 10px; }
+    #toggleButtonsGroup .setting-field { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: center; gap: 10px; }
     #toggleButtonsGroup .setting-field label { margin: 0; }
     #toggleButtonsGroup .setting-field select { width: min(100%, 460px); justify-self: start; }
-    #toggleButtonsGroup .setting-field:nth-child(-n+2) { grid-template-columns: minmax(120px, 160px) minmax(0, 220px); }
-    #toggleButtonsGroup .setting-field:nth-child(-n+2) select { width: min(100%, 220px); }
+    #toggleButtonsGroup .setting-field:nth-child(-n+2) select { width: 120px; }
+    #toggleButtonsGroup #themeBgContainer > .setting-field:nth-child(2) { grid-column: 1 / -1; }
     #toggleButtonsGroup #excludeInput { max-width: 460px; }
     #toggleButtonsGroup .setting-field.full-width { grid-column: 1 / -1; }
     #toggleButtonsGroup .helper-text { grid-column: 2; color: var(--settings-text); font-size: .9rem; font-weight: 600; opacity: .9; }
     @media (max-width: 640px) {
       body { margin: 12px; }
       #toggleButtonsGroup { width: 100%; padding: 14px; }
-      #toggleButtonsGroup .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #toggleButtonsGroup .settings-grid { grid-template-columns: minmax(0, 1fr); }
       #toggleButtonsGroup .setting-field, #toggleButtonsGroup .remote-setting { grid-template-columns: minmax(0, 1fr); gap: 6px; }
       #toggleButtonsGroup .setting-field:nth-child(-n+2) { grid-template-columns: minmax(105px, 130px) minmax(0, 1fr); gap: 8px; }
       #toggleButtonsGroup .setting-field.full-width { grid-column: 1 / -1; }
@@ -100,7 +100,7 @@
       #toggleButtonsGroup #excludeInput,
       #toggleButtonsGroup #delayTimeoutInput,
       #toggleButtonsGroup .remote-setting input[type="text"] { width: 100%; max-width: none; }
-      #toggleButtonsGroup .setting-field:nth-child(-n+2) select { width: 100%; }
+      #toggleButtonsGroup .setting-field:nth-child(-n+2) select { width: 120px; }
       #toggleButtonsGroup #delayTimeoutInput { justify-self: stretch; }
       #toggleButtonsGroup .helper-text { grid-column: 1; }
     }
@@ -342,13 +342,13 @@
           </select></div>
 
         <div class="setting-field">
-          <label for="excludeInput">Exclude Station IDs (comma-separated):</label>
+          <label for="excludeInput">Exclude :</label>
           <input type="text" id="excludeInput" placeholder="e.g. 2, 12"
           maxlength="20">
         </div>
 
         <div class="setting-field full-width">
-          <label for="delayTimeoutInput">Delay Load Timeout (ms):</label>
+          <label for="delayTimeoutInput">Delay (ms):</label>
           <input type="number" id="delayTimeoutInput" placeholder="100"
           style="max-width: 130px;" min="0" max="10000" value="100">
           <span class="helper-text">Auto-play delay for slow-loading stations</span>
@@ -395,7 +395,7 @@
   // ============================================================================
   // APPLICATION CONFIGURATION & CONSTANTS
   // ============================================================================
-  const appVersion = "7.6.8.1";
+  const appVersion = "7.6.8.2";
   let nextStationPlayStatus = '';
   let nextStationStatusCheckId = 0;
   let navigationReadinessCheckId = 0;
