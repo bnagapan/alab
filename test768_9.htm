@@ -410,10 +410,19 @@
         method: 'HEAD',
         cache: 'no-store',
       });
-      return response.ok ? 1 : 0;
+      if (response.ok) return 1;
+
+      // Only treat an explicit missing resource as unavailable. Many stream
+      // hosts reject HEAD (405/501), require headers (401/403), or transiently
+      // fail this probe even though the browser can play the URL directly.
+      if (response.status === 404 || response.status === 410) return 0;
+      debugLog(`Station ${station.id} readiness is unknown`, `HEAD returned HTTP ${response.status}; playback will be attempted`);
+      return -1;
     } catch (error) {
-      debugLog(`Could not check station ${station.id}`, error.message);
-      return 0;
+      // CORS and network errors can prevent this optional probe. They do not
+      // prove the stream itself is unavailable, so let the audio element try.
+      debugLog(`Could not check station ${station.id}; playback will be attempted`, error.message);
+      return -1;
     }
   }
 
@@ -1049,11 +1058,11 @@ const rawStations = [
 
       const status = await checkStationPlaybackReady(stations[index]);
       if (checkId !== navigationReadinessCheckId) return;
-      if (status === 1) {
+      if (status !== 0) {
         playStation(index);
         return;
       }
-      debugLog(`Skipping station ${stations[index].id}; readiness check failed`);
+      debugLog(`Skipping station ${stations[index].id}; server reported that the stream was not found`);
     }
   }
 
