@@ -52,7 +52,7 @@
       gap: 10px 12px;
       margin: 0 0 16px;
     }
-    #toggleButtonsGroup .grouped-btn-row > button { flex: 1 1 190px; margin: 0; min-height: 44px; }
+    #toggleButtonsGroup .grouped-btn-row > button { flex: 1 1 0; margin: 0; min-height: 44px; white-space: nowrap; }
     #toggleButtonsGroup .remote-setting {
       order: 3;
       flex: 1 1 100%;
@@ -71,30 +71,37 @@
       width: 100%;
       margin: 0;
       padding: 9px 11px;
+      font-size: 16px;
       color: var(--settings-text);
       background: var(--settings-surface);
       border: 1px solid var(--settings-border);
       border-radius: 8px;
     }
     #toggleButtonsGroup input[type="checkbox"] { accent-color: var(--settings-accent); }
-    #toggleButtonsGroup .settings-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+    #toggleButtonsGroup .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
     #toggleButtonsGroup .setting-field { display: grid; grid-template-columns: minmax(165px, 220px) minmax(0, 1fr); align-items: center; gap: 10px; }
     #toggleButtonsGroup .setting-field label { margin: 0; }
     #toggleButtonsGroup .setting-field select { width: min(100%, 460px); justify-self: start; }
+    #toggleButtonsGroup .setting-field:nth-child(-n+2) { grid-template-columns: minmax(120px, 160px) minmax(0, 220px); }
+    #toggleButtonsGroup .setting-field:nth-child(-n+2) select { width: min(100%, 220px); }
     #toggleButtonsGroup #excludeInput { max-width: 460px; }
-    #toggleButtonsGroup .setting-field.full-width { grid-column: auto; }
+    #toggleButtonsGroup .setting-field.full-width { grid-column: 1 / -1; }
     #toggleButtonsGroup .helper-text { grid-column: 2; color: var(--settings-text); font-size: .9rem; font-weight: 600; opacity: .9; }
     @media (max-width: 640px) {
       body { margin: 12px; }
       #toggleButtonsGroup { width: 100%; padding: 14px; }
-      #toggleButtonsGroup .settings-grid { grid-template-columns: 1fr; }
+      #toggleButtonsGroup .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       #toggleButtonsGroup .setting-field, #toggleButtonsGroup .remote-setting { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-      #toggleButtonsGroup .setting-field.full-width { grid-column: auto; }
+      #toggleButtonsGroup .setting-field:nth-child(-n+2) { grid-template-columns: minmax(105px, 130px) minmax(0, 1fr); gap: 8px; }
+      #toggleButtonsGroup .setting-field.full-width { grid-column: 1 / -1; }
       #toggleButtonsGroup .remote-setting label { white-space: normal; }
       #toggleButtonsGroup .setting-field label { line-height: 1.35; }
       #toggleButtonsGroup .setting-field select,
       #toggleButtonsGroup #excludeInput,
+      #toggleButtonsGroup #delayTimeoutInput,
       #toggleButtonsGroup .remote-setting input[type="text"] { width: 100%; max-width: none; }
+      #toggleButtonsGroup .setting-field:nth-child(-n+2) select { width: 100%; }
+      #toggleButtonsGroup #delayTimeoutInput { justify-self: stretch; }
       #toggleButtonsGroup .helper-text { grid-column: 1; }
     }
     button, select {
@@ -298,15 +305,15 @@
  </div>
    <div id="toggleButtonsGroup" style="display:none" >
     <div class="grouped-btn-row">
-      <button id="showStations">Show All Stations</button>
-      <button id="showFavorites">Show Favorite Stations</button>
+      <button id="showStations">All</button>
+      <button id="showFavorites">Favorite</button>
       <div class="remote-setting">
         <label for="useRemoteStations"><input type="checkbox" id="useRemoteStations"> Load remote URL</label>
         <input type="text" id="remoteStationsUrl" aria-label="Remote stations JSON URL" placeholder="https://example.com/stations.json" value="https://raw.githubusercontent.com/bnagapan/alab/refs/heads/main/ref/stations.json">
       </div>
-      <button id="clearStorage">Clear & Reload Stations</button>
+      <button id="clearStorage">Reload</button>
       <button id="clearFavoritesBtn">
-        <i class="bi bi-trash"></i> Clear Favorites
+        <i class="bi bi-trash"></i> Clear
       </button>
     </div>
     <!-- <button id="clearFavoritesBtn">🗑️ Clear Favorites</button> -->
@@ -323,7 +330,7 @@
             <option value="theme-orange">Orange</option>
           </select></div>
 
-        <div class="setting-field"><label for="bgImageSelect">Background Image</label>
+        <div class="setting-field"><label for="bgImageSelect">Background</label>
           <select id="bgImageSelect">
             <option value="">None</option>
             <option value="https://raw.githubusercontent.com/bnagapan/alab/refs/heads/main/images/bk102_sha.png">Ocean</option>
