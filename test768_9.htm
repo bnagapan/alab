@@ -396,64 +396,8 @@
   // APPLICATION CONFIGURATION & CONSTANTS
   // ============================================================================
   const appVersion = "7.6.8.2";
-  let nextStationPlayStatus = '';
-  let nextStationStatusCheckId = 0;
   let navigationReadinessCheckId = 0;
   const DEBUG_MODE = false;
-
-  async function checkStationPlaybackReady(station) {
-    const decodedUrl = decodeUrl(station.url);
-    if (!decodedUrl) return 0;
-
-    try {
-      const response = await fetch(decodedUrl, {
-        method: 'HEAD',
-        cache: 'no-store',
-      });
-      if (response.ok) return 1;
-
-      // Only treat an explicit missing resource as unavailable. Many stream
-      // hosts reject HEAD (405/501), require headers (401/403), or transiently
-      // fail this probe even though the browser can play the URL directly.
-      if (response.status === 404 || response.status === 410) return 0;
-      debugLog(`Station ${station.id} readiness is unknown`, `HEAD returned HTTP ${response.status}; playback will be attempted`);
-      return -1;
-    } catch (error) {
-      // CORS and network errors can prevent this optional probe. They do not
-      // prove the stream itself is unavailable, so let the audio element try.
-      debugLog(`Could not check station ${station.id}; playback will be attempted`, error.message);
-      return -1;
-    }
-  }
-
-  async function getNextStationPlayStatus() {
-    const checkId = ++nextStationStatusCheckId;
-    nextStationPlayStatus = '';
-    if (!stations.length) {
-      nextStationPlayStatus = ' | 0';
-      return 0;
-    }
-
-    const nextIndex = (currentIndex + 1) % stations.length;
-    const nextStation = stations[nextIndex];
-    const shouldLogCheck = !BROWSER.isAndroid && !BROWSER.isIOS;
-
-    if (shouldLogCheck) {
-      console.debug('[DEBUG] Checking next station stream', { stationId: nextStation.id });
-    }
-
-    const status = await checkStationPlaybackReady(nextStation);
-    if (checkId === nextStationStatusCheckId) {
-      nextStationPlayStatus = `${nextStation.id} | ${status}`;
-    }
-    if (shouldLogCheck) {
-      console.debug('[DEBUG] Next station stream check completed', {
-        stationId: nextStation.id,
-        status,
-      });
-    }
-    return status;
-  }
 
   // Configuration object for centralized management
   const CONFIG = {
@@ -476,7 +420,7 @@
       FETCH_CACHE: 'no-store',
       STATIONS_VERSION: '2',
       DELAY_LOAD_TIMEOUT_MS: 100,
-      STALL_TIMEOUT_MS: 20000
+      STALL_TIMEOUT_MS: 12000
     }
   };
 
@@ -606,7 +550,6 @@
   let stationLoadStartTime = 0; // Track when station load begins
   let lastStationLoadTime = 0; // Store last station load time in seconds
   let ErrorNumberLocal = 0; // Global error code variable
-  let nextStatus = 0;
   
 const rawStations = [
   { id: 100, url: "aHR0cHM6Ly9zZWFzaWRlZm0xMDU5LnJhZGlvY2Euc3QvOw==", name: ". S|e|a|s|i|d|e F|M 105.9", category: "english", delayLoadStation: true },
@@ -844,8 +787,6 @@ const rawStations = [
 
       const audio = document.getElementById('radioPlayer');
       const requestId = ++playbackRequestId;
-      nextStationStatusCheckId++;
-      nextStationPlayStatus = '';
       if (!preservePlaybackError) $('#errorMsg').text('No playback errors.');
       clearTimeout(stallRecoveryTimer);
       stallRecoveryTimer = null;
@@ -858,7 +799,7 @@ const rawStations = [
 
       $('#msg').text(stationId + ' ' + stationName);
       $('.station-list').addClass('loading');
-      safeSetMediaMetadata(stationId + " " + stationName, "Initializing... " + nextStationPlayStatus);
+      safeSetMediaMetadata(stationId + " " + stationName, "Initializing...");
 
       if (audio.hlsInstance) {
         audio.hlsInstance.detachMedia();
@@ -895,13 +836,37 @@ const rawStations = [
       if (decodedUrl.endsWith('.m3u8')) {
         debugLog("HLS stream detected", decodedUrl);
         if (window.Hls && Hls.isSupported()) {
-          const hls = new Hls();
+          const hls = new Hls({
+            // Keep one short retry for transient failures, then move on instead
+            // of waiting through hls.js's much longer default startup window.
+            manifestLoadingTimeOut: 6000,
+            manifestLoadingMaxRetry: 1,
+            manifestLoadingRetryDelay: 500,
+            manifestLoadingMaxRetryTimeout: 1000,
+            levelLoadingTimeOut: 6000,
+            levelLoadingMaxRetry: 1,
+            levelLoadingRetryDelay: 500,
+            levelLoadingMaxRetryTimeout: 1000,
+            fragLoadingTimeOut: 10000,
+            fragLoadingMaxRetry: 1,
+            fragLoadingRetryDelay: 500,
+            fragLoadingMaxRetryTimeout: 1000,
+          });
           hls.loadSource(decodedUrl);
           hls.attachMedia(audio);
           audio.hlsInstance = hls;
           hls.on(Hls.Events.ERROR, (_event, data) => {
-            if (requestId !== playbackRequestId || !data.fatal) return;
-            handlePlaybackError(stationName, `HLS ${data.type} error: ${data.details}`, requestId);
+            if (requestId !== playbackRequestId) return;
+            const httpStatus = Number(data.response?.code || 0);
+            const missingResource = httpStatus === 404 || httpStatus === 410;
+            if (!data.fatal && !missingResource) return;
+            const localFileCorsFailure = location.protocol === 'file:' && data.type === Hls.ErrorTypes.NETWORK_ERROR;
+            const errorMessage = localFileCorsFailure
+              ? 'HLS was blocked by browser CORS because this page was opened as a local file. Open the page from an HTTP/HTTPS web server.'
+              : missingResource
+                ? `HLS resource not found (HTTP ${httpStatus}).`
+                : `HLS ${data.type} error: ${data.details}`;
+            handlePlaybackError(stationName, errorMessage, requestId);
             hls.destroy();
             if (audio.hlsInstance === hls) audio.hlsInstance = null;
           });
@@ -926,9 +891,8 @@ const rawStations = [
           if (requestId !== playbackRequestId) return;
           const loadTimeMs = performance.now() - stationLoadStartTime;
           lastStationLoadTime = parseFloat((loadTimeMs / 1000).toFixed(2));
-          nextStatus = await getNextStationPlayStatus();
           if (requestId !== playbackRequestId) return;
-          safeSetMediaMetadata(`${stationId} ${stationName} (${lastStationLoadTime}s)`, `Playing; next ${nextStatus}`);
+          safeSetMediaMetadata(`${stationId} ${stationName} (${lastStationLoadTime}s)`, 'Playing');
           setNavigationHandlers();
           debugLog("Station loaded and playing", `ID: ${stationId}, Name: ${stationName}, Load Time: ${lastStationLoadTime}s`);
         }).catch(error => {
@@ -1051,18 +1015,11 @@ const rawStations = [
     for (const index of candidateIndices) {
       if (checkId !== navigationReadinessCheckId) return;
       if (index < 0 || index >= stations.length) continue;
-      if (index === 0) {
-        playStation(index);
-        return;
-      }
-
-      const status = await checkStationPlaybackReady(stations[index]);
-      if (checkId !== navigationReadinessCheckId) return;
-      if (status !== 0) {
-        playStation(index);
-        return;
-      }
-      debugLog(`Skipping station ${stations[index].id}; server reported that the stream was not found`);
+      // A HEAD request is not a reliable test for an audio stream: many hosts
+      // reject it while still allowing the browser's audio request. Start the
+      // selected station directly and let playback error recovery find another.
+      playStation(index);
+      return;
     }
   }
 
@@ -1216,8 +1173,6 @@ function adjustStationButtonWidths() {
 
   $(document).ready(async function() {
     try {
-      nextStationStatusCheckId++;
-      nextStationPlayStatus = '';
       $('#errorMsg').text('No playback errors.');
       console.clear();
       $('#versionDisplay').text(`Version: ${appVersion}`);
@@ -1541,7 +1496,9 @@ function adjustStationButtonWidths() {
 
       function monitorStreamStall(eventType) {
         if (audio.paused || audio.ended) return;
-        clearStallRecoveryTimer();
+        // waiting and stalled can fire repeatedly during one outage. Keep the
+        // first deadline so each event cannot extend the failure detection.
+        if (stallRecoveryTimer !== null) return;
         const requestId = playbackRequestId;
         const station = stations[currentIndex];
         if (!station) return;
@@ -1671,7 +1628,7 @@ function adjustStationButtonWidths() {
             
             // Keep Media Session active with loading status (use current load time if available)
             const currentLoadTime = lastStationLoadTime > 0 ? ` (${lastStationLoadTime}s)` : '';
-            safeSetMediaMetadata(stationId + " " + stationName + currentLoadTime, "Loading stream (may take a moment)... " + nextStationPlayStatus);
+            safeSetMediaMetadata(stationId + " " + stationName + currentLoadTime, "Loading stream (may take a moment)...");
             
             // Display loading message to user
             $('#msg').text(`${stationId} ${stationName} - Loading stream...`);
@@ -1728,7 +1685,7 @@ function adjustStationButtonWidths() {
     $('.station-list').removeClass('loading');
     $('#msg').text(`Playback failed for ${stationName}: ${errorMessage}`);
     const currentLoadTime = lastStationLoadTime > 0 ? ` (${lastStationLoadTime}s)` : '';
-    safeSetMediaMetadata(stationName.replace(/\|/g, ' ') + currentLoadTime, `Playback error: ${errorMessage} ${nextStationPlayStatus}`);
+    safeSetMediaMetadata(stationName.replace(/\|/g, ' ') + currentLoadTime, `Playback error: ${errorMessage}`);
 
     const failedStation = stations[currentIndex];
     if (failedStation) recoveryAttemptedStationIds.add(failedStation.id);
