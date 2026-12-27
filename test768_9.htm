@@ -396,7 +396,6 @@
   // APPLICATION CONFIGURATION & CONSTANTS
   // ============================================================================
   const appVersion = "7.6.8.2";
-  let navigationReadinessCheckId = 0;
   const DEBUG_MODE = false;
 
   // Configuration object for centralized management
@@ -773,8 +772,6 @@ const rawStations = [
         throw new Error(`Invalid station index: ${index}`);
       }
 
-      navigationReadinessCheckId++;
-
       const station = stations[index];
       if (!isValidStation(station)) {
         throw new Error("Invalid station data");
@@ -839,36 +836,19 @@ const rawStations = [
       if (decodedUrl.endsWith('.m3u8')) {
         debugLog("HLS stream detected", decodedUrl);
         if (window.Hls && Hls.isSupported()) {
-          const hls = new Hls({
-            // Keep one short retry for transient failures, then move on instead
-            // of waiting through hls.js's much longer default startup window.
-            manifestLoadingTimeOut: 6000,
-            manifestLoadingMaxRetry: 1,
-            manifestLoadingRetryDelay: 500,
-            manifestLoadingMaxRetryTimeout: 1000,
-            levelLoadingTimeOut: 6000,
-            levelLoadingMaxRetry: 1,
-            levelLoadingRetryDelay: 500,
-            levelLoadingMaxRetryTimeout: 1000,
-            fragLoadingTimeOut: 10000,
-            fragLoadingMaxRetry: 1,
-            fragLoadingRetryDelay: 500,
-            fragLoadingMaxRetryTimeout: 1000,
-          });
+          // Keep hls.js's default retry policy. Live radio playlists and
+          // segments can briefly return errors while the stream continues.
+          const hls = new Hls();
           hls.loadSource(decodedUrl);
           hls.attachMedia(audio);
           audio.hlsInstance = hls;
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (requestId !== playbackRequestId) return;
-            const httpStatus = Number(data.response?.code || 0);
-            const missingResource = httpStatus === 404 || httpStatus === 410;
-            if (!data.fatal && !missingResource) return;
+            if (!data.fatal) return;
             const localFileCorsFailure = location.protocol === 'file:' && data.type === Hls.ErrorTypes.NETWORK_ERROR;
             const errorMessage = localFileCorsFailure
               ? 'HLS was blocked by browser CORS because this page was opened as a local file. Open the page from an HTTP/HTTPS web server.'
-              : missingResource
-                ? `HLS resource not found (HTTP ${httpStatus}).`
-                : `HLS ${data.type} error: ${data.details}`;
+              : `HLS ${data.type} error: ${data.details}`;
             handlePlaybackError(stationName, errorMessage, requestId);
             hls.destroy();
             if (audio.hlsInstance === hls) audio.hlsInstance = null;
@@ -1006,32 +986,32 @@ const rawStations = [
    * @param {number} dir - Direction: 1 for next, -1 for previous
    */
   function navigateFavorites(dir) {
-    if (!favorites.length) {
+    if (!favorites.length || !stations.length) {
       errorLog("No favorite stations available");
       return;
     }
-    let currentId = stations[currentIndex].id;
-    let favIndex = favorites.findIndex(id => id === currentId);
-    const candidates = [];
-    for (let offset = 1; offset <= favorites.length; offset++) {
-      const favoriteIndex = (favIndex + dir * offset + favorites.length * 2) % favorites.length;
-      const stationIndex = stations.findIndex(s => s.id === favorites[favoriteIndex]);
-      if (stationIndex >= 0 && !candidates.includes(stationIndex)) candidates.push(stationIndex);
-    }
-    playFirstReadyStation(candidates);
-  }
-
-  async function playFirstReadyStation(candidateIndices) {
-    const checkId = ++navigationReadinessCheckId;
-    for (const index of candidateIndices) {
-      if (checkId !== navigationReadinessCheckId) return;
-      if (index < 0 || index >= stations.length) continue;
-      // A HEAD request is not a reliable test for an audio stream: many hosts
-      // reject it while still allowing the browser's audio request. Start the
-      // selected station directly and let playback error recovery find another.
-      playStation(index);
+    const availableFavorites = favorites
+      .map(id => stations.findIndex(station => station.id === id))
+      .filter(index => index >= 0);
+    if (!availableFavorites.length) {
+      errorLog("No favorite stations are available in the current station list");
       return;
     }
+
+    const currentFavoriteIndex = availableFavorites.indexOf(currentIndex);
+    const startIndex = currentFavoriteIndex >= 0
+      ? currentFavoriteIndex
+      : (dir > 0 ? -1 : 0);
+    const excludedIds = parseExcludeIds($('#excludeInput').val() || '');
+    for (let offset = 1; offset <= availableFavorites.length; offset++) {
+      const favoriteIndex = (startIndex + dir * offset + availableFavorites.length * 2) % availableFavorites.length;
+      const stationIndex = availableFavorites[favoriteIndex];
+      if (!excludedIds.includes(stations[stationIndex].id)) {
+        playStation(stationIndex);
+        return;
+      }
+    }
+    errorLog("All favorite stations are excluded");
   }
 
   /**
@@ -1039,19 +1019,21 @@ const rawStations = [
    * @param {number} dir - Direction: 1 for next, -1 for previous
    */
   function navigateStations(dir) {
+    if (!stations.length || !dir) return;
     const excludeValue = $('#excludeInput').val() || '';
     const excludeIds = parseExcludeIds(excludeValue);
 
-    const candidates = [];
-    for (let offset = 1; offset <= stations.length; offset++) {
-      const index = (currentIndex + dir * offset + stations.length * 2) % stations.length;
-      if (!excludeIds.includes(stations[index].id)) candidates.push(index);
+    let newIndex = currentIndex >= 0 && currentIndex < stations.length
+      ? currentIndex
+      : (dir > 0 ? -1 : 0);
+    for (let attempts = 0; attempts < stations.length; attempts++) {
+      newIndex = (newIndex + dir + stations.length) % stations.length;
+      if (!excludeIds.includes(stations[newIndex].id)) {
+        playStation(newIndex);
+        return;
+      }
     }
-    if (!candidates.length) {
-      errorLog("All stations are excluded");
-      return;
-    }
-    playFirstReadyStation(candidates);
+    errorLog("All stations are excluded");
   }
 
   /**
