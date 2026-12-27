@@ -798,6 +798,9 @@ const rawStations = [
       const stationId = station.id;
 
       $('#msg').text(stationId + ' ' + stationName);
+      if (preservePlaybackError) {
+        $('#errorMsg').text(`Trying next station: ${stationId} ${stationName}...`);
+      }
       $('.station-list').addClass('loading');
       safeSetMediaMetadata(stationId + " " + stationName, "Initializing...");
 
@@ -896,9 +899,17 @@ const rawStations = [
           setNavigationHandlers();
           debugLog("Station loaded and playing", `ID: ${stationId}, Name: ${stationName}, Load Time: ${lastStationLoadTime}s`);
         }).catch(error => {
-          if (requestId === playbackRequestId && !isExpectedPlaybackInterruption(error)) {
-            handlePlaybackError(stationName, error.message, requestId);
+          if (requestId !== playbackRequestId || isExpectedPlaybackInterruption(error)) return;
+          if (error?.name === 'NotAllowedError') {
+            clearTimeout(stallRecoveryTimer);
+            stallRecoveryTimer = null;
+            $('.station-list').removeClass('loading');
+            $('#msg').text(`${stationId} ${stationName} - Tap Play to continue`);
+            $('#errorMsg').text('Safari requires a tap to start this station. Tap Play to continue.');
+            safeSetMediaMetadata(`${stationId} ${stationName}`, 'Tap Play to continue');
+            return;
           }
+          handlePlaybackError(stationName, error.message, requestId);
         });
       }
 
@@ -1295,12 +1306,16 @@ function adjustStationButtonWidths() {
         if (isPlaying) {
           audio.pause();
         } else {
-          // Play first non-excluded station
+          // Retry the selected station when Safari requires a fresh user tap.
           const excludeValue = $('#excludeInput').val() || '';
           const excludeIds = parseExcludeIds(excludeValue);
-          let firstIndex = stations.findIndex(st => !excludeIds.includes(st.id));
-          if (firstIndex !== -1) {
-            playStation(firstIndex);
+          const currentIsAvailable = currentIndex >= 0 && currentIndex < stations.length &&
+            !excludeIds.includes(stations[currentIndex].id);
+          const targetIndex = currentIsAvailable
+            ? currentIndex
+            : stations.findIndex(st => !excludeIds.includes(st.id));
+          if (targetIndex !== -1) {
+            playStation(targetIndex);
           } else {
             $('#msg').text('All stations are excluded!');
           }
@@ -1517,6 +1532,13 @@ function adjustStationButtonWidths() {
       audio.addEventListener('playing', () => {
         clearStallRecoveryTimer();
         recoveryAttemptedStationIds.clear();
+        const station = stations[currentIndex];
+        if (station) {
+          const stationName = station.name.replace(/\|/g, '');
+          $('#msg').text(`${station.id} ${stationName}`);
+          $('#errorMsg').text('No playback errors.');
+          safeSetMediaMetadata(`${station.id} ${stationName}`, 'Playing');
+        }
         if (BROWSER.hasMediaSession) navigator.mediaSession.playbackState = 'playing';
       });
 
